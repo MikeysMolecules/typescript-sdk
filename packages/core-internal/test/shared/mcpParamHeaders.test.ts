@@ -78,6 +78,14 @@ describe('encodeMcpParamValue / decodeMcpParamValue — spec encoding-examples t
     test('decode rejects non-alphabet characters inside the sentinel', () => {
         expect(decodeMcpParamValue('=?base64?SGV%%G8=?=')).toBeUndefined();
     });
+
+    test('the 10-character overlapping prefix/suffix "=?base64?=" is treated as plain ASCII, not an empty sentinel', () => {
+        expect(encodeMcpParamValue('=?base64?=')).toBe('=?base64?=');
+        expect(decodeMcpParamValue('=?base64?=')).toBe('=?base64?=');
+        // The 11-character empty-string sentinel still encodes and decodes to "".
+        expect(encodeMcpParamValue('')).toBe('=?base64??=');
+        expect(decodeMcpParamValue('=?base64??=')).toBe('');
+    });
 });
 
 describe('mcpParamPrimitiveToString — type-conversion rules', () => {
@@ -373,6 +381,80 @@ describe('validateMcpParamHeaders — server-behavior table', () => {
         // Different values still reject as a mismatch.
         const r = validateMcpParamHeaders(intDecl, { n: 'abc' }, new Headers({ [`${MCP_PARAM_HEADER_PREFIX}N`]: 'xyz' }));
         expect(r).toMatchObject({ kind: 'reject', cell: 'param-header-mismatch' });
+    });
+
+    test('rejects "=?base64?=" header when the body carries an empty string', () => {
+        const tagDecl = [{ path: ['tag'], headerName: 'Tag', type: 'string' }] as const;
+        const r = validateMcpParamHeaders(tagDecl, { tag: '' }, new Headers({ [`${MCP_PARAM_HEADER_PREFIX}Tag`]: '=?base64?=' }));
+        expect(r).toMatchObject({ kind: 'reject', httpStatus: 400, code: HEADER_MISMATCH_ERROR_CODE, cell: 'param-header-mismatch' });
+        // Matching plain literal body passes.
+        expect(
+            validateMcpParamHeaders(tagDecl, { tag: '=?base64?=' }, new Headers({ [`${MCP_PARAM_HEADER_PREFIX}Tag`]: '=?base64?=' }))
+        ).toBeUndefined();
+    });
+
+    test('ignores inherited Object.prototype properties when omitted, while still honoring explicit own properties', () => {
+        for (const prop of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__'] as const) {
+            const decl = [{ path: [prop], headerName: 'Prop', type: 'string' }] as const;
+            // Omitted property with an extra header must be ignored per spec, never read off Object.prototype.
+            expect(validateMcpParamHeaders(decl, {}, new Headers({ [`${MCP_PARAM_HEADER_PREFIX}Prop`]: 'extra' }))).toBeUndefined();
+            expect(buildMcpParamHeaders(decl, {})).toEqual({});
+        }
+
+        // Explicitly provided own properties named toString / valueOf still build and validate normally.
+        const ownDecl = [
+            { path: ['toString'], headerName: 'ToString', type: 'string' },
+            { path: ['valueOf'], headerName: 'ValueOf', type: 'string' }
+        ] as const;
+        const ownArgs = { toString: 'custom-str', valueOf: 'custom-val' };
+        expect(buildMcpParamHeaders(ownDecl, ownArgs)).toEqual({
+            [`${MCP_PARAM_HEADER_PREFIX}ToString`]: 'custom-str',
+            [`${MCP_PARAM_HEADER_PREFIX}ValueOf`]: 'custom-val'
+        });
+        expect(
+            validateMcpParamHeaders(
+                ownDecl,
+                ownArgs,
+                new Headers({
+                    [`${MCP_PARAM_HEADER_PREFIX}ToString`]: 'custom-str',
+                    [`${MCP_PARAM_HEADER_PREFIX}ValueOf`]: 'custom-val'
+                })
+            )
+        ).toBeUndefined();
+
+        // Null-prototype objects work without throwing.
+        const nullProto = Object.assign(Object.create(null) as Record<string, unknown>, { toString: 'null-proto-val' });
+        expect(buildMcpParamHeaders([{ path: ['toString'], headerName: 'ToString', type: 'string' }], nullProto)).toEqual({
+            [`${MCP_PARAM_HEADER_PREFIX}ToString`]: 'null-proto-val'
+        });
+        expect(
+            validateMcpParamHeaders(
+                [{ path: ['toString'], headerName: 'ToString', type: 'string' }],
+                nullProto,
+                new Headers({ [`${MCP_PARAM_HEADER_PREFIX}ToString`]: 'null-proto-val' })
+            )
+        ).toBeUndefined();
+    });
+
+    test('does not descend into Array values when resolving nested property paths', () => {
+        const arrayDecls = [
+            { path: ['nested', 'length'], headerName: 'NestedLength', type: 'integer' },
+            { path: ['nested', '0'], headerName: 'NestedFirst', type: 'string' },
+            { path: ['nested', 'map'], headerName: 'NestedMap', type: 'string' }
+        ] as const;
+        const args = { nested: ['a', 'b'] };
+        expect(buildMcpParamHeaders(arrayDecls, args)).toEqual({});
+        expect(
+            validateMcpParamHeaders(
+                arrayDecls,
+                args,
+                new Headers({
+                    [`${MCP_PARAM_HEADER_PREFIX}NestedLength`]: '2',
+                    [`${MCP_PARAM_HEADER_PREFIX}NestedFirst`]: 'a',
+                    [`${MCP_PARAM_HEADER_PREFIX}NestedMap`]: 'fn'
+                })
+            )
+        ).toBeUndefined();
     });
 });
 

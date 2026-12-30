@@ -219,6 +219,14 @@ export function mcpParamPrimitiveToString(value: unknown): string | undefined {
     return undefined;
 }
 
+function hasBase64Sentinel(value: string): boolean {
+    return (
+        value.length >= BASE64_SENTINEL_PREFIX.length + BASE64_SENTINEL_SUFFIX.length &&
+        value.startsWith(BASE64_SENTINEL_PREFIX) &&
+        value.endsWith(BASE64_SENTINEL_SUFFIX)
+    );
+}
+
 /**
  * `true` when `s` cannot be safely represented as a plain ASCII HTTP field
  * value per RFC 9110 §5.5: it contains a byte outside `0x20–0x7E` / `0x09`, it
@@ -228,7 +236,7 @@ export function mcpParamPrimitiveToString(value: unknown): string | undefined {
  */
 function needsBase64(s: string): boolean {
     if (s.length === 0) return true;
-    if (s.startsWith(BASE64_SENTINEL_PREFIX) && s.endsWith(BASE64_SENTINEL_SUFFIX)) return true;
+    if (hasBase64Sentinel(s)) return true;
     if (s !== s.trim()) return true;
     for (let i = 0; i < s.length; i++) {
         const c = s.codePointAt(i)!;
@@ -272,7 +280,7 @@ export function encodeMcpParamValue(value: string): string {
  * such values.
  */
 export function decodeMcpParamValue(value: string): string | undefined {
-    if (!(value.startsWith(BASE64_SENTINEL_PREFIX) && value.endsWith(BASE64_SENTINEL_SUFFIX))) {
+    if (!hasBase64Sentinel(value)) {
         return value;
     }
     const b64 = value.slice(BASE64_SENTINEL_PREFIX.length, value.length - BASE64_SENTINEL_SUFFIX.length);
@@ -291,7 +299,9 @@ export function decodeMcpParamValue(value: string): string | undefined {
 function valueAtPath(root: unknown, path: readonly string[]): unknown {
     let node: unknown = root;
     for (const key of path) {
-        if (node === null || typeof node !== 'object') return undefined;
+        if (node === null || typeof node !== 'object' || Array.isArray(node) || !Object.hasOwn(node, key)) {
+            return undefined;
+        }
         node = (node as Record<string, unknown>)[key];
     }
     return node;

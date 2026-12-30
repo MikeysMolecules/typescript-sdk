@@ -221,6 +221,15 @@ describe('SEP-2243 standard-header validation (Mcp-Name presence and cross-check
         expectRejection(validateStandardRequestHeaders(request, route), 'name-header-invalid-encoding');
     });
 
+    test('the overlapping 10-char "=?base64?=" in Mcp-Name does not match an empty body name', () => {
+        const { request, route } = modernPost(
+            'tools/call',
+            { name: '', arguments: {} },
+            { mcpMethod: 'tools/call', mcpName: '=?base64?=' }
+        );
+        expectRejection(validateStandardRequestHeaders(request, route), 'name-header-mismatch');
+    });
+
     test('raw HTTP OWS is stripped from standard MCP header values', () => {
         const { request } = modernPost(
             'tools/call',
